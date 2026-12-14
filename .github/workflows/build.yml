@@ -55,6 +55,11 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
               <application
                   android:label="Tela Esticada"
                   android:theme="@style/Theme.AppCompat.DayNight">
@@ -68,6 +73,15 @@ jobs:
                       </intent-filter>
                   </activity>
 
+                  <service
+                      android:name=".FloatingService"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FOREGROUND_SERVICE_SUBTYPE"
+                          android:value="floating_bubble" />
+                  </service>
+
                   <provider
                       android:name="rikka.shizuku.ShizukuProvider"
                       android:authorities="${applicationId}.shizuku"
@@ -79,19 +93,296 @@ jobs:
           </manifest>
           EOF
           mkdir -p TelaEsticada/app/src/main/java/com/example/telaesticada
+          cat > TelaEsticada/app/src/main/java/com/example/telaesticada/FloatingService.kt <<'EOF'
+          package com.example.telaesticada
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Build
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.text.InputType
+          import android.view.Gravity
+          import android.view.HapticFeedbackConstants
+          import android.view.MotionEvent
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+          import kotlin.math.abs
+
+          class FloatingService : Service() {
+
+              private lateinit var wm: WindowManager
+              private var bubble: TextView? = null
+              private var panel: LinearLayout? = null
+              private lateinit var params: WindowManager.LayoutParams
+              private val ui = Handler(Looper.getMainLooper())
+
+              private val overlayType: Int
+                  get() = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                  else WindowManager.LayoutParams.TYPE_PHONE
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  startAsForeground()
+                  if (bubble == null) createBubble()
+                  refreshColor()
+                  return START_STICKY
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  closePanel()
+                  bubble?.let { runCatching { wm.removeView(it) } }
+                  bubble = null
+              }
+
+              private fun startAsForeground() {
+                  val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  val builder = if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(
+                          NotificationChannel("bolinha", "Bolinha", NotificationManager.IMPORTANCE_LOW)
+                      )
+                      Notification.Builder(this, "bolinha")
+                  } else {
+                      Notification.Builder(this)
+                  }
+                  val n = builder
+                      .setContentTitle("Tela Esticada")
+                      .setContentText("Toque: esticar/restaurar. Segure: mudar resolução")
+                      .setSmallIcon(android.R.drawable.ic_menu_crop)
+                      .build()
+                  if (Build.VERSION.SDK_INT >= 34) {
+                      startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                  } else {
+                      startForeground(1, n)
+                  }
+              }
+
+              private fun createBubble() {
+                  wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  val size = (56 * resources.displayMetrics.density).toInt()
+
+                  val view = TextView(this).apply {
+                      text = "⤢"
+                      textSize = 24f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                  }
+
+                  params = WindowManager.LayoutParams(
+                      size, size,
+                      overlayType,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      x = 0
+                      y = 300
+                  }
+
+                  var startX = 0
+                  var startY = 0
+                  var touchX = 0f
+                  var touchY = 0f
+                  var moved = false
+                  var longPressed = false
+
+                  val longPress = Runnable {
+                      longPressed = true
+                      view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                      if (panel != null) closePanel() else showPanel()
+                  }
+
+                  view.setOnTouchListener { v, e ->
+                      when (e.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              startX = params.x
+                              startY = params.y
+                              touchX = e.rawX
+                              touchY = e.rawY
+                              moved = false
+                              longPressed = false
+                              ui.postDelayed(longPress, 500)
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              val dx = (e.rawX - touchX).toInt()
+                              val dy = (e.rawY - touchY).toInt()
+                              if (abs(dx) > 12 || abs(dy) > 12) {
+                                  moved = true
+                                  ui.removeCallbacks(longPress)
+                              }
+                              if (moved) {
+                                  params.x = startX + dx
+                                  params.y = startY + dy
+                                  wm.updateViewLayout(v, params)
+                              }
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              ui.removeCallbacks(longPress)
+                              if (!moved && !longPressed) toggle()
+                              true
+                          }
+                          MotionEvent.ACTION_CANCEL -> {
+                              ui.removeCallbacks(longPress)
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+
+                  bubble = view
+                  setColor(false)
+                  wm.addView(view, params)
+              }
+
+              // Painel que abre ao segurar a bolinha: digitar e salvar a resolução.
+              private fun showPanel() {
+                  val dp = resources.displayMetrics.density
+                  val pad = (16 * dp).toInt()
+                  val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
+
+                  fun field(hintText: String, value: Int) = EditText(this).apply {
+                      hint = hintText
+                      inputType = InputType.TYPE_CLASS_NUMBER
+                      setText(value.toString())
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.LTGRAY)
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "Resolução da bolinha"
+                      setTextColor(Color.WHITE)
+                      textSize = 16f
+                  }
+                  val etW = field("Largura (ex: 1080)", prefs.getInt("w", 1080))
+                  val etH = field("Altura (ex: 1440)", prefs.getInt("h", 1440))
+
+                  val save = Button(this).apply {
+                      text = "Salvar"
+                      setOnClickListener {
+                          val w = etW.text.toString().toIntOrNull()
+                          val h = etH.text.toString().toIntOrNull()
+                          if (w == null || h == null || w < 200 || h < 200) {
+                              toast("Informe valores válidos")
+                              return@setOnClickListener
+                          }
+                          prefs.edit().putInt("w", w).putInt("h", h).apply()
+                          toast("Salvo: ${w}x${h}")
+                          closePanel()
+                      }
+                  }
+                  val close = Button(this).apply {
+                      text = "Fechar"
+                      setOnClickListener { closePanel() }
+                  }
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      addView(close, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                      addView(save, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  }
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(pad, pad, pad, pad)
+                      background = GradientDrawable().apply {
+                          cornerRadius = 16 * dp
+                          setColor(0xF0222222.toInt())
+                      }
+                      addView(title)
+                      addView(etW)
+                      addView(etH)
+                      addView(row)
+                  }
+
+                  val lp = WindowManager.LayoutParams(
+                      (280 * dp).toInt(),
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      overlayType,
+                      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                      y = (120 * dp).toInt()
+                      softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+                  }
+
+                  wm.addView(box, lp)
+                  panel = box
+              }
+
+              private fun closePanel() {
+                  panel?.let { runCatching { wm.removeView(it) } }
+                  panel = null
+              }
+
+              private fun setColor(stretched: Boolean) {
+                  val bg = GradientDrawable().apply {
+                      shape = GradientDrawable.OVAL
+                      setColor(if (stretched) 0xDD1B9E4B.toInt() else 0xDD555555.toInt())
+                  }
+                  bubble?.background = bg
+              }
+
+              private fun refreshColor() {
+                  Shell.run("wm size") { out ->
+                      ui.post { setColor(out.contains("Override size")) }
+                  }
+              }
+
+              // Se já está esticada, restaura. Se não, aplica a resolução salva.
+              private fun toggle() {
+                  Shell.run("wm size") { out ->
+                      if (out.startsWith("Erro")) {
+                          ui.post { toast("Shizuku parado ou sem permissão") }
+                          return@run
+                      }
+                      if (out.contains("Override size")) {
+                          Shell.run("wm size reset") { refreshColor() }
+                      } else {
+                          val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
+                          val w = prefs.getInt("w", 1080)
+                          val h = prefs.getInt("h", 1440)
+                          Shell.run("wm size ${w}x${h}") { refreshColor() }
+                      }
+                  }
+              }
+
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+          }
+          EOF
           cat > TelaEsticada/app/src/main/java/com/example/telaesticada/MainActivity.kt <<'EOF'
           package com.example.telaesticada
 
-          import android.content.pm.PackageManager
+          import android.Manifest
+          import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Build
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
+          import android.provider.Settings
           import android.text.InputType
           import android.widget.*
           import androidx.appcompat.app.AlertDialog
           import androidx.appcompat.app.AppCompatActivity
           import rikka.shizuku.Shizuku
-          import kotlin.concurrent.thread
 
           class MainActivity : AppCompatActivity() {
 
@@ -109,36 +400,42 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
 
+                  val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
                   val pad = (20 * resources.displayMetrics.density).toInt()
-                  val root = LinearLayout(this).apply {
+
+                  val inner = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setPadding(pad, pad * 2, pad, pad)
                   }
 
                   status = TextView(this).apply { textSize = 16f }
                   etW = EditText(this).apply {
-                      hint = "Largura (ex: 1440)"
+                      hint = "Largura (ex: 1080)"
                       inputType = InputType.TYPE_CLASS_NUMBER
+                      setText(prefs.getInt("w", 1080).toString())
                   }
                   etH = EditText(this).apply {
-                      hint = "Altura (ex: 1080)"
+                      hint = "Altura (ex: 1440)"
                       inputType = InputType.TYPE_CLASS_NUMBER
-                  }
-                  val btnPerm = Button(this).apply {
-                      text = "Conceder permissão do Shizuku"
-                      setOnClickListener { askPermission() }
-                  }
-                  val btnApply = Button(this).apply {
-                      text = "Aplicar"
-                      setOnClickListener { apply() }
-                  }
-                  val btnReset = Button(this).apply {
-                      text = "Restaurar"
-                      setOnClickListener { resetSize(null) }
+                      setText(prefs.getInt("h", 1440).toString())
                   }
 
-                  listOf(status, etW, etH, btnPerm, btnApply, btnReset).forEach { root.addView(it) }
-                  setContentView(root)
+                  fun btn(label: String, action: () -> Unit) = Button(this).apply {
+                      text = label
+                      setOnClickListener { action() }
+                  }
+
+                  listOf(
+                      status, etW, etH,
+                      btn("1. Conceder permissão do Shizuku") { askShizuku() },
+                      btn("2. Permitir bolinha sobre outros apps") { askOverlay() },
+                      btn("3. Salvar resolução e iniciar bolinha") { startBubble() },
+                      btn("Parar bolinha") { stopService(Intent(this, FloatingService::class.java)) },
+                      btn("Testar agora (com confirmação)") { testar() },
+                      btn("Restaurar resolução") { resetSize(null) }
+                  ).forEach { inner.addView(it) }
+
+                  setContentView(ScrollView(this).apply { addView(inner) })
 
                   Shizuku.addBinderReceivedListenerSticky(onBinder)
                   Shizuku.addBinderDeadListener(onDead)
@@ -157,29 +454,23 @@ jobs:
                   Shizuku.removeRequestPermissionResultListener(onPerm)
               }
 
-              private fun ready() = try {
-                  Shizuku.pingBinder() &&
-                      Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-              } catch (e: Throwable) { false }
-
               private fun refresh() {
-                  status.text = when {
+                  val overlay = Settings.canDrawOverlays(this)
+                  val base = when {
                       !Shizuku.pingBinder() -> "Shizuku não está rodando. Abra o app Shizuku e inicie o serviço."
-                      !ready() -> "Shizuku ativo, falta conceder a permissão."
-                      else -> "Pronto. Resolução atual: carregando..."
+                      !Shell.ready() -> "Shizuku ativo, falta conceder a permissão (passo 1)."
+                      else -> "Shizuku OK."
                   }
-                  if (ready()) {
-                      runShell("wm size") { out ->
-                          runOnUiThread { status.text = "Pronto.\n${out.trim()}" }
+                  status.text = base + "\nBolinha sobre apps: " + (if (overlay) "permitido" else "falta permitir (passo 2)")
+                  if (Shell.ready()) {
+                      Shell.run("wm size") { out ->
+                          runOnUiThread { status.text = status.text.toString() + "\n" + out.trim() }
                       }
                   }
               }
 
-              private fun askPermission() {
-                  if (!Shizuku.pingBinder()) {
-                      toast("Inicie o Shizuku primeiro")
-                      return
-                  }
+              private fun askShizuku() {
+                  if (!Shizuku.pingBinder()) { toast("Inicie o Shizuku primeiro"); return }
                   if (Shizuku.shouldShowRequestPermissionRationale()) {
                       toast("Permissão negada no Shizuku. Libere nas configurações dele.")
                       return
@@ -187,21 +478,45 @@ jobs:
                   Shizuku.requestPermission(100)
               }
 
-              private fun apply() {
-                  if (!ready()) { toast("Conceda a permissão do Shizuku"); return }
+              private fun askOverlay() {
+                  if (Settings.canDrawOverlays(this)) { toast("Já permitido"); return }
+                  startActivity(
+                      Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                  )
+              }
+
+              private fun salvar(): Boolean {
                   val w = etW.text.toString().toIntOrNull()
                   val h = etH.text.toString().toIntOrNull()
                   if (w == null || h == null || w < 200 || h < 200) {
                       toast("Informe largura e altura válidas")
-                      return
+                      return false
                   }
-                  runShell("wm size ${w}x${h}") { out ->
+                  getSharedPreferences("cfg", Context.MODE_PRIVATE)
+                      .edit().putInt("w", w).putInt("h", h).apply()
+                  return true
+              }
+
+              private fun startBubble() {
+                  if (!salvar()) return
+                  if (!Settings.canDrawOverlays(this)) { toast("Faça o passo 2 primeiro"); return }
+                  if (!Shell.ready()) { toast("Faça o passo 1 primeiro"); return }
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                  }
+                  startForegroundService(Intent(this, FloatingService::class.java))
+                  toast("Bolinha iniciada. Pode abrir o jogo.")
+              }
+
+              private fun testar() {
+                  if (!Shell.ready()) { toast("Conceda a permissão do Shizuku"); return }
+                  if (!salvar()) return
+                  val w = etW.text.toString().toInt()
+                  val h = etH.text.toString().toInt()
+                  Shell.run("wm size ${w}x${h}") { out ->
                       runOnUiThread {
-                          if (out.contains("rror") || out.contains("xception")) {
-                              toast(out.trim())
-                          } else {
-                              confirmOrRevert()
-                          }
+                          if (out.contains("rror") || out.contains("xception")) toast(out.trim())
+                          else confirmOrRevert()
                           refresh()
                       }
                   }
@@ -232,7 +547,7 @@ jobs:
               private fun resetSize(msg: String?) {
                   revert?.let { handler.removeCallbacks(it) }
                   dialog?.dismiss()
-                  runShell("wm size reset") {
+                  Shell.run("wm size reset") {
                       runOnUiThread {
                           msg?.let { toast(it) }
                           refresh()
@@ -240,8 +555,25 @@ jobs:
                   }
               }
 
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+          }
+          EOF
+          cat > TelaEsticada/app/src/main/java/com/example/telaesticada/Shell.kt <<'EOF'
+          package com.example.telaesticada
+
+          import android.content.pm.PackageManager
+          import rikka.shizuku.Shizuku
+          import kotlin.concurrent.thread
+
+          object Shell {
+
+              fun ready(): Boolean = try {
+                  Shizuku.pingBinder() &&
+                      Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+              } catch (e: Throwable) { false }
+
               // Em versões novas do Shizuku, newProcess é privado; usamos reflexão.
-              private fun runShell(cmd: String, onDone: (String) -> Unit) {
+              fun run(cmd: String, onDone: (String) -> Unit) {
                   thread {
                       val result = try {
                           val m = Shizuku::class.java.getDeclaredMethod(
@@ -262,8 +594,6 @@ jobs:
                       onDone(result)
                   }
               }
-
-              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
           }
           EOF
           mkdir -p TelaEsticada
