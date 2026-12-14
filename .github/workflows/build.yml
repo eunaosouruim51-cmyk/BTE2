@@ -1,0 +1,300 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Criar projeto
+        run: |
+          mkdir -p TelaEsticada/app
+          cat > TelaEsticada/app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.example.telaesticada"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.telaesticada"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+
+          dependencies {
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("dev.rikka.shizuku:api:13.1.5")
+              implementation("dev.rikka.shizuku:provider:13.1.5")
+          }
+          EOF
+          mkdir -p TelaEsticada/app/src/main
+          cat > TelaEsticada/app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <application
+                  android:label="Tela Esticada"
+                  android:theme="@style/Theme.AppCompat.DayNight">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <provider
+                      android:name="rikka.shizuku.ShizukuProvider"
+                      android:authorities="${applicationId}.shizuku"
+                      android:enabled="true"
+                      android:exported="true"
+                      android:multiprocess="false"
+                      android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+              </application>
+          </manifest>
+          EOF
+          mkdir -p TelaEsticada/app/src/main/java/com/example/telaesticada
+          cat > TelaEsticada/app/src/main/java/com/example/telaesticada/MainActivity.kt <<'EOF'
+          package com.example.telaesticada
+
+          import android.content.pm.PackageManager
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.text.InputType
+          import android.widget.*
+          import androidx.appcompat.app.AlertDialog
+          import androidx.appcompat.app.AppCompatActivity
+          import rikka.shizuku.Shizuku
+          import kotlin.concurrent.thread
+
+          class MainActivity : AppCompatActivity() {
+
+              private val handler = Handler(Looper.getMainLooper())
+              private lateinit var status: TextView
+              private lateinit var etW: EditText
+              private lateinit var etH: EditText
+              private var dialog: AlertDialog? = null
+              private var revert: Runnable? = null
+
+              private val onBinder = Shizuku.OnBinderReceivedListener { runOnUiThread { refresh() } }
+              private val onDead = Shizuku.OnBinderDeadListener { runOnUiThread { refresh() } }
+              private val onPerm = Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refresh() } }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val pad = (20 * resources.displayMetrics.density).toInt()
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(pad, pad * 2, pad, pad)
+                  }
+
+                  status = TextView(this).apply { textSize = 16f }
+                  etW = EditText(this).apply {
+                      hint = "Largura (ex: 1440)"
+                      inputType = InputType.TYPE_CLASS_NUMBER
+                  }
+                  etH = EditText(this).apply {
+                      hint = "Altura (ex: 1080)"
+                      inputType = InputType.TYPE_CLASS_NUMBER
+                  }
+                  val btnPerm = Button(this).apply {
+                      text = "Conceder permissão do Shizuku"
+                      setOnClickListener { askPermission() }
+                  }
+                  val btnApply = Button(this).apply {
+                      text = "Aplicar"
+                      setOnClickListener { apply() }
+                  }
+                  val btnReset = Button(this).apply {
+                      text = "Restaurar"
+                      setOnClickListener { resetSize(null) }
+                  }
+
+                  listOf(status, etW, etH, btnPerm, btnApply, btnReset).forEach { root.addView(it) }
+                  setContentView(root)
+
+                  Shizuku.addBinderReceivedListenerSticky(onBinder)
+                  Shizuku.addBinderDeadListener(onDead)
+                  Shizuku.addRequestPermissionResultListener(onPerm)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  refresh()
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  Shizuku.removeBinderReceivedListener(onBinder)
+                  Shizuku.removeBinderDeadListener(onDead)
+                  Shizuku.removeRequestPermissionResultListener(onPerm)
+              }
+
+              private fun ready() = try {
+                  Shizuku.pingBinder() &&
+                      Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+              } catch (e: Throwable) { false }
+
+              private fun refresh() {
+                  status.text = when {
+                      !Shizuku.pingBinder() -> "Shizuku não está rodando. Abra o app Shizuku e inicie o serviço."
+                      !ready() -> "Shizuku ativo, falta conceder a permissão."
+                      else -> "Pronto. Resolução atual: carregando..."
+                  }
+                  if (ready()) {
+                      runShell("wm size") { out ->
+                          runOnUiThread { status.text = "Pronto.\n${out.trim()}" }
+                      }
+                  }
+              }
+
+              private fun askPermission() {
+                  if (!Shizuku.pingBinder()) {
+                      toast("Inicie o Shizuku primeiro")
+                      return
+                  }
+                  if (Shizuku.shouldShowRequestPermissionRationale()) {
+                      toast("Permissão negada no Shizuku. Libere nas configurações dele.")
+                      return
+                  }
+                  Shizuku.requestPermission(100)
+              }
+
+              private fun apply() {
+                  if (!ready()) { toast("Conceda a permissão do Shizuku"); return }
+                  val w = etW.text.toString().toIntOrNull()
+                  val h = etH.text.toString().toIntOrNull()
+                  if (w == null || h == null || w < 200 || h < 200) {
+                      toast("Informe largura e altura válidas")
+                      return
+                  }
+                  runShell("wm size ${w}x${h}") { out ->
+                      runOnUiThread {
+                          if (out.contains("rror") || out.contains("xception")) {
+                              toast(out.trim())
+                          } else {
+                              confirmOrRevert()
+                          }
+                          refresh()
+                      }
+                  }
+              }
+
+              // Se o usuário não confirmar em 15s, volta sozinho à resolução original.
+              private fun confirmOrRevert() {
+                  dialog?.dismiss()
+                  revert?.let { handler.removeCallbacks(it) }
+
+                  dialog = AlertDialog.Builder(this)
+                      .setTitle("Manter esta resolução?")
+                      .setMessage("Restaura automaticamente em 15 segundos.")
+                      .setCancelable(false)
+                      .setPositiveButton("Manter") { _, _ ->
+                          revert?.let { handler.removeCallbacks(it) }
+                      }
+                      .setNegativeButton("Restaurar") { _, _ -> resetSize(null) }
+                      .show()
+
+                  revert = Runnable {
+                      dialog?.dismiss()
+                      resetSize("Resolução restaurada automaticamente")
+                  }
+                  handler.postDelayed(revert!!, 15_000)
+              }
+
+              private fun resetSize(msg: String?) {
+                  revert?.let { handler.removeCallbacks(it) }
+                  dialog?.dismiss()
+                  runShell("wm size reset") {
+                      runOnUiThread {
+                          msg?.let { toast(it) }
+                          refresh()
+                      }
+                  }
+              }
+
+              // Em versões novas do Shizuku, newProcess é privado; usamos reflexão.
+              private fun runShell(cmd: String, onDone: (String) -> Unit) {
+                  thread {
+                      val result = try {
+                          val m = Shizuku::class.java.getDeclaredMethod(
+                              "newProcess",
+                              Array<String>::class.java,
+                              Array<String>::class.java,
+                              String::class.java
+                          )
+                          m.isAccessible = true
+                          val p = m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+                          val out = p.inputStream.bufferedReader().readText() +
+                              p.errorStream.bufferedReader().readText()
+                          p.waitFor()
+                          out
+                      } catch (e: Throwable) {
+                          "Erro: ${e.message}"
+                      }
+                      onDone(result)
+                  }
+              }
+
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+          }
+          EOF
+          mkdir -p TelaEsticada
+          cat > TelaEsticada/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          mkdir -p TelaEsticada
+          cat > TelaEsticada/gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+          mkdir -p TelaEsticada
+          cat > TelaEsticada/settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "TelaEsticada"
+          include(":app")
+          EOF
+
+      - name: Compilar
+        working-directory: TelaEsticada
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TelaEsticada-apk
+          path: TelaEsticada/app/build/outputs/apk/debug/app-debug.apk
