@@ -61,8 +61,9 @@ jobs:
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
               <application
+                  android:icon="@drawable/ic_launcher"
                   android:label="Tela Esticada"
-                  android:theme="@style/Theme.AppCompat.DayNight">
+                  android:theme="@style/Theme.AppCompat.NoActionBar">
 
                   <activity
                       android:name=".MainActivity"
@@ -254,64 +255,56 @@ jobs:
               // Painel que abre ao segurar a bolinha: digitar e salvar a resolução.
               private fun showPanel() {
                   val dp = resources.displayMetrics.density
-                  val pad = (16 * dp).toInt()
                   val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
 
-                  fun field(hintText: String, value: Int) = EditText(this).apply {
-                      hint = hintText
-                      inputType = InputType.TYPE_CLASS_NUMBER
-                      setText(value.toString())
-                      setTextColor(Color.WHITE)
-                      setHintTextColor(Color.LTGRAY)
+                  val etW = Ui.field(this, "Largura", prefs.getInt("w", 1080))
+                  val etH = Ui.field(this, "Altura", prefs.getInt("h", 1440))
+
+                  val fields = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      addView(etW, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                      addView(
+                          Ui.text(this@FloatingService, "×", 20f, Ui.MUTED, true)
+                              .apply { setPadding(Ui.dp(this@FloatingService, 10), 0, Ui.dp(this@FloatingService, 10), 0) }
+                      )
+                      addView(etH, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                   }
 
-                  val title = TextView(this).apply {
-                      text = "Resolução da bolinha"
-                      setTextColor(Color.WHITE)
-                      textSize = 16f
-                  }
-                  val etW = field("Largura (ex: 1080)", prefs.getInt("w", 1080))
-                  val etH = field("Altura (ex: 1440)", prefs.getInt("h", 1440))
-
-                  val save = Button(this).apply {
-                      text = "Salvar"
-                      setOnClickListener {
-                          val w = etW.text.toString().toIntOrNull()
-                          val h = etH.text.toString().toIntOrNull()
-                          if (w == null || h == null || w < 200 || h < 200) {
-                              toast("Informe valores válidos")
-                              return@setOnClickListener
-                          }
+                  val save = Ui.button(this, "Salvar", true) {
+                      val w = etW.text.toString().toIntOrNull()
+                      val h = etH.text.toString().toIntOrNull()
+                      if (w == null || h == null || w < 200 || h < 200) {
+                          toast("Informe valores válidos")
+                      } else {
                           prefs.edit().putInt("w", w).putInt("h", h).apply()
                           toast("Salvo: ${w}x${h}")
                           closePanel()
                       }
                   }
-                  val close = Button(this).apply {
-                      text = "Fechar"
-                      setOnClickListener { closePanel() }
-                  }
+                  val close = Ui.button(this, "Fechar", false) { closePanel() }
                   val row = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       addView(close, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                      addView(save, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                      addView(
+                          save,
+                          LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                              .apply { leftMargin = Ui.dp(this@FloatingService, 8) }
+                      )
                   }
 
                   val box = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
+                      val pad = Ui.dp(this@FloatingService, 16)
                       setPadding(pad, pad, pad, pad)
-                      background = GradientDrawable().apply {
-                          cornerRadius = 16 * dp
-                          setColor(0xF0222222.toInt())
-                      }
-                      addView(title)
-                      addView(etW)
-                      addView(etH)
-                      addView(row)
+                      background = Ui.round(this@FloatingService, Ui.CARD, 20, Ui.LINE)
+                      addView(Ui.text(this@FloatingService, "Resolução da bolinha", 16f, Ui.TEXT, true))
+                      addView(fields, Ui.lp(this@FloatingService, 12))
+                      addView(row, Ui.lp(this@FloatingService, 12))
                   }
 
                   val lp = WindowManager.LayoutParams(
-                      (280 * dp).toInt(),
+                      (300 * dp).toInt(),
                       WindowManager.LayoutParams.WRAP_CONTENT,
                       overlayType,
                       WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -334,7 +327,8 @@ jobs:
               private fun setColor(stretched: Boolean) {
                   val bg = GradientDrawable().apply {
                       shape = GradientDrawable.OVAL
-                      setColor(if (stretched) 0xDD1B9E4B.toInt() else 0xDD555555.toInt())
+                      setColor(if (stretched) 0xEE2ECC71.toInt() else 0xEE2A2F3A.toInt())
+                      setStroke(Ui.dp(this@FloatingService, 2), if (stretched) 0xFFFFFFFF.toInt() else 0x88FFFFFF.toInt())
                   }
                   bubble?.background = bg
               }
@@ -366,6 +360,7 @@ jobs:
               private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
           }
           EOF
+          mkdir -p TelaEsticada/app/src/main/java/com/example/telaesticada
           cat > TelaEsticada/app/src/main/java/com/example/telaesticada/MainActivity.kt <<'EOF'
           package com.example.telaesticada
 
@@ -378,8 +373,13 @@ jobs:
           import android.os.Handler
           import android.os.Looper
           import android.provider.Settings
-          import android.text.InputType
-          import android.widget.*
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
           import androidx.appcompat.app.AlertDialog
           import androidx.appcompat.app.AppCompatActivity
           import rikka.shizuku.Shizuku
@@ -387,7 +387,13 @@ jobs:
           class MainActivity : AppCompatActivity() {
 
               private val handler = Handler(Looper.getMainLooper())
-              private lateinit var status: TextView
+              private lateinit var dotShizuku: TextView
+              private lateinit var txtShizuku: TextView
+              private lateinit var dotOverlay: TextView
+              private lateinit var txtOverlay: TextView
+              private lateinit var txtRes: TextView
+              private lateinit var btnShizuku: Button
+              private lateinit var btnOverlay: Button
               private lateinit var etW: EditText
               private lateinit var etH: EditText
               private var dialog: AlertDialog? = null
@@ -399,43 +405,132 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  val ctx = this
+                  window.statusBarColor = Ui.BG
+                  window.navigationBarColor = Ui.BG
 
                   val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
-                  val pad = (20 * resources.displayMetrics.density).toInt()
 
-                  val inner = LinearLayout(this).apply {
+                  val col = LinearLayout(ctx).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(pad, pad * 2, pad, pad)
+                      setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 32), Ui.dp(ctx, 20), Ui.dp(ctx, 28))
                   }
 
-                  status = TextView(this).apply { textSize = 16f }
-                  etW = EditText(this).apply {
-                      hint = "Largura (ex: 1080)"
-                      inputType = InputType.TYPE_CLASS_NUMBER
-                      setText(prefs.getInt("w", 1080).toString())
-                  }
-                  etH = EditText(this).apply {
-                      hint = "Altura (ex: 1440)"
-                      inputType = InputType.TYPE_CLASS_NUMBER
-                      setText(prefs.getInt("h", 1440).toString())
-                  }
-
-                  fun btn(label: String, action: () -> Unit) = Button(this).apply {
-                      text = label
-                      setOnClickListener { action() }
+                  fun card(title: String): LinearLayout {
+                      val c = LinearLayout(ctx).apply {
+                          orientation = LinearLayout.VERTICAL
+                          background = Ui.round(ctx, Ui.CARD, 18)
+                          setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 16), Ui.dp(ctx, 16), Ui.dp(ctx, 16))
+                      }
+                      c.addView(Ui.text(ctx, title, 12f, Ui.MUTED, true).apply { letterSpacing = 0.1f })
+                      col.addView(c, Ui.lp(ctx, 16))
+                      return c
                   }
 
-                  listOf(
-                      status, etW, etH,
-                      btn("1. Conceder permissão do Shizuku") { askShizuku() },
-                      btn("2. Permitir bolinha sobre outros apps") { askOverlay() },
-                      btn("3. Salvar resolução e iniciar bolinha") { startBubble() },
-                      btn("Parar bolinha") { stopService(Intent(this, FloatingService::class.java)) },
-                      btn("Testar agora (com confirmação)") { testar() },
-                      btn("Restaurar resolução") { resetSize(null) }
-                  ).forEach { inner.addView(it) }
+                  fun row(parent: LinearLayout): Pair<TextView, TextView> {
+                      val r = LinearLayout(ctx).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                      }
+                      val dot = Ui.text(ctx, "●", 14f, Ui.MUTED, false)
+                      val t = Ui.text(ctx, "...", 15f, Ui.TEXT, false)
+                          .apply { setPadding(Ui.dp(ctx, 10), 0, 0, 0) }
+                      r.addView(dot)
+                      r.addView(t)
+                      parent.addView(r, Ui.lp(ctx, 10))
+                      return dot to t
+                  }
 
-                  setContentView(ScrollView(this).apply { addView(inner) })
+                  // Cabeçalho
+                  col.addView(Ui.text(ctx, "Tela Esticada", 30f, Ui.TEXT, true))
+                  col.addView(Ui.text(ctx, "Estique a tela do celular para jogar", 14f, Ui.MUTED, false), Ui.lp(ctx, 2))
+
+                  // Status
+                  val status = card("STATUS")
+                  val r1 = row(status)
+                  dotShizuku = r1.first; txtShizuku = r1.second
+                  val r2 = row(status)
+                  dotOverlay = r2.first; txtOverlay = r2.second
+                  txtRes = Ui.text(ctx, "", 14f, Ui.MUTED, false)
+                  status.addView(txtRes, Ui.lp(ctx, 12))
+
+                  // Permissões
+                  val setup = card("CONFIGURAÇÃO")
+                  btnShizuku = Ui.button(ctx, "Permitir Shizuku", true) { askShizuku() }
+                  btnOverlay = Ui.button(ctx, "Permitir bolinha sobre apps", true) { askOverlay() }
+                  setup.addView(btnShizuku, Ui.lp(ctx, 12))
+                  setup.addView(btnOverlay, Ui.lp(ctx, 8))
+
+                  // Resolução
+                  val res = card("RESOLUÇÃO ESTICADA")
+                  etW = Ui.field(ctx, "Largura", prefs.getInt("w", 1080))
+                  etH = Ui.field(ctx, "Altura", prefs.getInt("h", 1440))
+                  val fields = LinearLayout(ctx).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  fields.addView(etW, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  fields.addView(
+                      Ui.text(ctx, "×", 20f, Ui.MUTED, true)
+                          .apply { setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 12), 0) }
+                  )
+                  fields.addView(etH, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  res.addView(fields, Ui.lp(ctx, 12))
+
+                  val presets = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+                  listOf("16:10" to (16 to 10), "4:3" to (4 to 3), "5:4" to (5 to 4)).forEachIndexed { i, p ->
+                      val chip = Ui.button(ctx, p.first, false) {
+                          val w = etW.text.toString().toIntOrNull() ?: 1080
+                          etH.setText((w * p.second.first / p.second.second).toString())
+                      }
+                      val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                      if (i > 0) lp.leftMargin = Ui.dp(ctx, 8)
+                      presets.addView(chip, lp)
+                  }
+                  res.addView(presets, Ui.lp(ctx, 12))
+                  res.addView(
+                      Ui.text(
+                          ctx,
+                          "Os atalhos usam a largura digitada. Largura menor, altura maior (celular em pé). O efeito aparece com o celular deitado.",
+                          12f, Ui.MUTED, false
+                      ),
+                      Ui.lp(ctx, 12)
+                  )
+
+                  // Ações
+                  col.addView(Ui.button(ctx, "Iniciar bolinha", true) { startBubble() }, Ui.lp(ctx, 20))
+                  col.addView(
+                      Ui.button(ctx, "Parar bolinha", false) {
+                          stopService(Intent(ctx, FloatingService::class.java))
+                      },
+                      Ui.lp(ctx, 10)
+                  )
+                  val acts = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+                  acts.addView(
+                      Ui.button(ctx, "Testar agora", false) { testar() },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                  )
+                  acts.addView(
+                      Ui.button(ctx, "Restaurar", false) { resetSize(null) },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                          .apply { leftMargin = Ui.dp(ctx, 8) }
+                  )
+                  col.addView(acts, Ui.lp(ctx, 10))
+
+                  col.addView(
+                      Ui.text(
+                          ctx,
+                          "Na bolinha: toque = esticar ou restaurar · segure = mudar a resolução",
+                          12f, Ui.MUTED, false
+                      ).apply { gravity = Gravity.CENTER },
+                      Ui.lp(ctx, 20)
+                  )
+
+                  setContentView(ScrollView(ctx).apply {
+                      setBackgroundColor(Ui.BG)
+                      isFillViewport = true
+                      addView(col)
+                  })
 
                   Shizuku.addBinderReceivedListenerSticky(onBinder)
                   Shizuku.addBinderDeadListener(onDead)
@@ -455,17 +550,39 @@ jobs:
               }
 
               private fun refresh() {
-                  val overlay = Settings.canDrawOverlays(this)
-                  val base = when {
-                      !Shizuku.pingBinder() -> "Shizuku não está rodando. Abra o app Shizuku e inicie o serviço."
-                      !Shell.ready() -> "Shizuku ativo, falta conceder a permissão (passo 1)."
-                      else -> "Shizuku OK."
-                  }
-                  status.text = base + "\nBolinha sobre apps: " + (if (overlay) "permitido" else "falta permitir (passo 2)")
-                  if (Shell.ready()) {
-                      Shell.run("wm size") { out ->
-                          runOnUiThread { status.text = status.text.toString() + "\n" + out.trim() }
+                  val running = try { Shizuku.pingBinder() } catch (e: Throwable) { false }
+                  val ready = Shell.ready()
+
+                  when {
+                      !running -> {
+                          dotShizuku.setTextColor(Ui.BAD)
+                          txtShizuku.text = "Shizuku parado. Abra o Shizuku e inicie."
                       }
+                      !ready -> {
+                          dotShizuku.setTextColor(Ui.WARN)
+                          txtShizuku.text = "Shizuku ativo, falta a permissão"
+                      }
+                      else -> {
+                          dotShizuku.setTextColor(Ui.ACCENT)
+                          txtShizuku.text = "Shizuku conectado"
+                      }
+                  }
+                  Ui.markState(this, btnShizuku, ready, "Permitir Shizuku", "✓ Shizuku conectado")
+
+                  val overlay = Settings.canDrawOverlays(this)
+                  dotOverlay.setTextColor(if (overlay) Ui.ACCENT else Ui.WARN)
+                  txtOverlay.text = if (overlay) "Bolinha permitida" else "Falta permitir a bolinha"
+                  Ui.markState(this, btnOverlay, overlay, "Permitir bolinha sobre apps", "✓ Bolinha permitida")
+
+                  if (ready) {
+                      Shell.run("wm size") { out ->
+                          val pretty = out.trim()
+                              .replace("Physical size:", "Original:")
+                              .replace("Override size:", "Esticada:")
+                          runOnUiThread { txtRes.text = pretty }
+                      }
+                  } else {
+                      txtRes.text = "Resolução indisponível"
                   }
               }
 
@@ -499,8 +616,8 @@ jobs:
 
               private fun startBubble() {
                   if (!salvar()) return
-                  if (!Settings.canDrawOverlays(this)) { toast("Faça o passo 2 primeiro"); return }
-                  if (!Shell.ready()) { toast("Faça o passo 1 primeiro"); return }
+                  if (!Settings.canDrawOverlays(this)) { toast("Permita a bolinha primeiro"); return }
+                  if (!Shell.ready()) { toast("Permita o Shizuku primeiro"); return }
                   if (Build.VERSION.SDK_INT >= 33) {
                       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
                   }
@@ -509,7 +626,7 @@ jobs:
               }
 
               private fun testar() {
-                  if (!Shell.ready()) { toast("Conceda a permissão do Shizuku"); return }
+                  if (!Shell.ready()) { toast("Permita o Shizuku primeiro"); return }
                   if (!salvar()) return
                   val w = etW.text.toString().toInt()
                   val h = etH.text.toString().toInt()
@@ -558,6 +675,7 @@ jobs:
               private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
           }
           EOF
+          mkdir -p TelaEsticada/app/src/main/java/com/example/telaesticada
           cat > TelaEsticada/app/src/main/java/com/example/telaesticada/Shell.kt <<'EOF'
           package com.example.telaesticada
 
@@ -596,35 +714,97 @@ jobs:
               }
           }
           EOF
-          mkdir -p TelaEsticada
-          cat > TelaEsticada/build.gradle.kts <<'EOF'
-          plugins {
-              id("com.android.application") version "8.5.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-          }
-          EOF
-          mkdir -p TelaEsticada
-          cat > TelaEsticada/gradle.properties <<'EOF'
-          android.useAndroidX=true
-          org.gradle.jvmargs=-Xmx2g
-          EOF
-          mkdir -p TelaEsticada
-          cat > TelaEsticada/settings.gradle.kts <<'EOF'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "TelaEsticada"
-          include(":app")
-          EOF
+          mkdir -p TelaEsticada/app/src/main/java/com/example/telaesticada
+          cat > TelaEsticada/app/src/main/java/com/example/telaesticada/Ui.kt <<'EOF'
+          package com.example.telaesticada
 
-      - name: Compilar
-        working-directory: TelaEsticada
-        run: gradle assembleDebug --no-daemon
+          import android.content.Context
+          import android.content.res.ColorStateList
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.graphics.drawable.RippleDrawable
+          import android.text.InputType
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.TextView
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: TelaEsticada-apk
-          path: TelaEsticada/app/build/outputs/apk/debug/app-debug.apk
+          object Ui {
+              val BG = 0xFF0F1115.toInt()
+              val CARD = 0xFF1A1D24.toInt()
+              val FIELD = 0xFF262A33.toInt()
+              val LINE = 0xFF343946.toInt()
+              val ACCENT = 0xFF2ECC71.toInt()
+              val TEXT = 0xFFFFFFFF.toInt()
+              val MUTED = 0xFF8A93A3.toInt()
+              val WARN = 0xFFF5A623.toInt()
+              val BAD = 0xFFE74C3C.toInt()
+
+              fun dp(c: Context, v: Int): Int = (v * c.resources.displayMetrics.density).toInt()
+
+              fun round(c: Context, color: Int, radius: Int, stroke: Int? = null): GradientDrawable =
+                  GradientDrawable().apply {
+                      cornerRadius = dp(c, radius).toFloat()
+                      setColor(color)
+                      if (stroke != null) setStroke(dp(c, 1), stroke)
+                  }
+
+              fun lp(c: Context, top: Int = 0): LinearLayout.LayoutParams =
+                  LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  ).apply { topMargin = dp(c, top) }
+
+              fun text(c: Context, t: String, size: Float, color: Int, bold: Boolean): TextView =
+                  TextView(c).apply {
+                      text = t
+                      textSize = size
+                      setTextColor(color)
+                      if (bold) typeface = Typeface.DEFAULT_BOLD
+                  }
+
+              private fun ripple(base: GradientDrawable) =
+                  RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), base, null)
+
+              fun button(c: Context, label: String, filled: Boolean, onClick: () -> Unit): Button =
+                  Button(c).apply {
+                      text = label
+                      isAllCaps = false
+                      textSize = 15f
+                      typeface = Typeface.DEFAULT_BOLD
+                      stateListAnimator = null
+                      minHeight = 0
+                      minimumHeight = 0
+                      setPadding(dp(c, 16), dp(c, 14), dp(c, 16), dp(c, 14))
+                      setTextColor(if (filled) BG else TEXT)
+                      background = ripple(
+                          if (filled) round(c, ACCENT, 14) else round(c, FIELD, 14, LINE)
+                      )
+                      setOnClickListener { onClick() }
+                  }
+
+              // Pendente = verde preenchido. Concluído = contorno verde com ✓.
+              fun markState(c: Context, b: Button, done: Boolean, label: String, doneLabel: String) {
+                  if (done) {
+                      b.text = doneLabel
+                      b.setTextColor(ACCENT)
+                      b.background = ripple(round(c, FIELD, 14, ACCENT))
+                  } else {
+                      b.text = label
+                      b.setTextColor(BG)
+                      b.background = ripple(round(c, ACCENT, 14))
+                  }
+              }
+
+              fun field(c: Context, hintText: String, value: Int): EditText =
+                  EditText(c).apply {
+                      hint = hintText
+                      inputType = InputType.TYPE_CLASS_NUMBER
+                      setText(value.toString())
+                      setTextColor(TEXT)
+                      setHintTextColor(MUTED)
+                      textSize = 20f
+                      typeface = Typeface.DEFAULT_BOLD
+                      gravity = Gravity.CENTER
+                      background = round(c, FIELD, 12)
